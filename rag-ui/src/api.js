@@ -2,92 +2,60 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000
 
 async function parseResponse(response) {
   const contentType = response.headers.get("content-type") || "";
+  return contentType.includes("json") ? response.json() : response.text();
+}
 
-  if (contentType.includes("json")) {
-    return response.json();
+// Единая обёртка: сетевой сбой → status 0, ответ с ошибкой → status и тело (RFC 7807).
+async function request(path, options) {
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, options);
+  } catch {
+    const error = new Error("Network error");
+    error.status = 0;
+    throw error;
   }
 
-  return response.text();
-}
-
-
-function buildApiError(response, data) {
-  const error = new Error(
-    data?.detail || data?.title || "Ошибка запроса к backend"
-  );
-
-  error.status = response.status;
-  error.data = data;
-
-  return error;
-}
-
-export async function checkHealth() {
-  const response = await fetch(`${API_BASE_URL}/health`);
   const data = await parseResponse(response);
 
   if (!response.ok) {
-    throw buildApiError(response, data);
+    const error = new Error(data?.detail || data?.title || "Request failed");
+    error.status = response.status;
+    error.data = data;
+    throw error;
   }
 
   return data;
 }
 
-export async function sendQuery({ text, language }) {
-  const response = await fetch(`${API_BASE_URL}/query`, {
+export function checkHealth() {
+  return request("/health");
+}
+
+export function sendQuery({ text, language }) {
+  return request("/query", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      text,
-      language,
-    }),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, language }),
   });
-
-  const data = await parseResponse(response);
-
-  if (!response.ok) {
-    throw buildApiError(response, data);
-  }
-
-  return data;
 }
 
-export async function getDocuments() {
-  const response = await fetch(`${API_BASE_URL}/documents`);
-  const data = await parseResponse(response);
-
-  if (!response.ok) {
-    throw buildApiError(response, data);
-  }
-
-  return data;
+export function getDocuments() {
+  return request("/documents");
 }
 
-export async function createDocumentJob(file) {
+// Загрузка PDF через фоновое задание: сервер сразу отвечает 202 с идентификатором,
+// разбор и импорт в Neo4j выполняет отдельный исполнитель (document-worker).
+export function createDocumentJob(file) {
   const formData = new FormData();
   formData.append("file", file);
-
-  const response = await fetch(`${API_BASE_URL}/document-jobs`, {
-    method: "POST",
-    body: formData,
-  });
-
-  const data = await parseResponse(response);
-
-  if (!response.ok) {
-    throw buildApiError(response, data);
-  }
-
-  return data;
+  return request("/document-jobs", { method: "POST", body: formData });
 }
 
-export async function getDocumentJob(id, signal) {
-  const response = await fetch(`${API_BASE_URL}/document-jobs/${id}`, { signal });
-  const data = await parseResponse(response);
-  if (!response.ok) {
-    throw buildApiError(response, data);
-  }
-  return data;
+export function getDocumentJob(id, signal) {
+  return request(`/document-jobs/${id}`, { signal });
+}
+
+export function retryDocumentJob(id) {
+  return request(`/document-jobs/${id}/retry`, { method: "POST" });
 }
