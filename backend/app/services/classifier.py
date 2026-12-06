@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from typing import Protocol
@@ -38,7 +39,8 @@ class QueryClassifier:
         r"\bcompare\b",
         r"\bdifference\b",
         r"\bdiffers?\b",
-        r"(?<!\w)отлича\w+",
+        # «отличается», «отличия», «отличие»; не «отличный»
+        r"(?<!\w)отли(?:ча|чи[еяй])\w*",
         r"(?<!\w)сравн\w+",
         r"(?<!\w)разниц\w+",
         r"(?<!\w)чем(?!\w).+?(?<!\w)от(?!\w)",
@@ -49,7 +51,8 @@ class QueryClassifier:
         r"\btechnique\w*\b",
         r"\bapproach\w*\b",
         r"(?<!\w)метод\w*",
-        r"(?<!\w)подход\w*",
+        # только существительное «подход(ы)», не глагол «подходит»
+        r"(?<!\w)подход(?:а|у|ом|е|ы|ов|ам|ами|ах)?(?!\w)",
         r"(?<!\w)техник\w*",
         r"(?<!\w)алгоритм\w*",
     )
@@ -64,6 +67,8 @@ class QueryClassifier:
         r"для\s+чего",
         r"(?<!\w)зачем(?!\w)",
         r"(?<!\w)назначени\w+",
+        r"(?<!\w)подход(?:ит|ят)\s+для",
+        r"для\s+как\w+\s+задач",
     )
 
     _RECOMMENDATION_PATTERNS = _compile(
@@ -87,6 +92,9 @@ class QueryClassifier:
         r"дай\s+определение",
         r"(?<!\w)определение(?!\w)",
         r"(?<!\w)объясни(?!\w)",
+        r"\bexplain\b",
+        r"\btell\s+me\s+about\b",
+        r"\bwhat\s+does\b.+\bmean\b",
     )
 
     _QUOTED_ENTITY_PATTERN = re.compile(r"[\"'«“](.+?)[\"'»”]")
@@ -104,7 +112,57 @@ class QueryClassifier:
         "Какие",
         "Какой",
         "Для",
+        # question words, commands and greetings at the start of a sentence
+        "How",
+        "Why",
+        "When",
+        "Where",
+        "Who",
+        "Explain",
+        "Define",
+        "Describe",
+        "Tell",
+        "Recommend",
+        "Suggest",
+        "Show",
+        "List",
+        "Give",
+        "Как",
+        "Какая",
+        "Какое",
+        "Каким",
+        "Какую",
+        "Каков",
+        "Каково",
+        "Кто",
+        "Где",
+        "Когда",
+        "Почему",
+        "Зачем",
+        "Сколько",
+        "Расскажи",
+        "Объясни",
+        "Опиши",
+        "Сравни",
+        "Сопоставь",
+        "Посоветуй",
+        "Порекомендуй",
+        "Дай",
+        "Покажи",
+        "Перечисли",
+        "Мне",
+        "Есть",
+        "Привет",
+        "Отличия",
+        "Отличие",
+        "Разница",
+        "В",
+        "На",
+        "По",
     }
+
+    # punctuation between tokens that ends the current entity
+    _ENTITY_BREAK_PATTERN = re.compile(r"[,:;()\[\]{}?!]")
 
     _CLASSIFIER_PROMPT_TEMPLATE = """
 You are a query classifier for a reference RAG system about artificial intelligence technologies.
@@ -152,9 +210,12 @@ User question:
             return rules_result
 
         try:
-            llm_query_type = await self._classify_query_type_with_llm(
-                text=text,
-                llm_client=llm_client,
+            llm_query_type = await asyncio.wait_for(
+                self._classify_query_type_with_llm(
+                    text=text,
+                    llm_client=llm_client,
+                ),
+                timeout=settings.query_classifier_llm_timeout_seconds,
             )
 
             if llm_query_type == QueryType.UNKNOWN and rules_result.query_type != QueryType.UNKNOWN:
@@ -255,9 +316,16 @@ User question:
         """Extract entity candidates from capitalized/acronym token runs."""
         entities: list[str] = []
         current_tokens: list[str] = []
+        previous_end = 0
 
         for match in self._TOKEN_PATTERN.finditer(text):
             token = match.group(0)
+            gap = text[previous_end:match.start()]
+            previous_end = match.end()
+
+            if current_tokens and self._ENTITY_BREAK_PATTERN.search(gap):
+                entities.append(" ".join(current_tokens))
+                current_tokens = []
 
             if self._is_entity_token(token):
                 current_tokens.append(token)

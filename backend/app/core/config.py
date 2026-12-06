@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2
 
     query_classifier_use_llm: bool = False
+    # upper bound for LLM classification; on timeout the rule-based result is used
+    query_classifier_llm_timeout_seconds: float = 3.0
 
     document_upload_dir: str = "uploads/documents"
     document_parser_enabled: bool = False
