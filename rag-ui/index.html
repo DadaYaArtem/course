@@ -1,10 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="ru">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>rag-ui</title>
+    <meta name="description" content="Справочная RAG-система по технологиям искусственного интеллекта" />
+    <title>Справочник ИИ</title>
+    <script>
+      // Тема выставляется до отрисовки, чтобы не было вспышки светлого экрана.
+      (function () {
+        var theme = "light";
+        try {
+          theme =
+            localStorage.getItem("rag_theme") ||
+            (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        } catch (e) {}
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
