@@ -44,6 +44,10 @@ class QueryClassifier:
         r"(?<!\w)сравн\w+",
         r"(?<!\w)разниц\w+",
         r"(?<!\w)чем(?!\w).+?(?<!\w)от(?!\w)",
+        # «как связаны X и Y», "how are X and Y related"
+        r"(?<!\w)связан\w*",
+        r"\brelated\b",
+        r"\brelationship\s+between\b",
     )
 
     _METHODS_PATTERNS = _compile(

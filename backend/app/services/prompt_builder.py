@@ -45,6 +45,9 @@ class PromptBuilder:
             "Task: compare the requested entities side by side. Use a structured "
             "format (e.g. bullet points per entity). Cover: tasks each is used for, "
             "methods each uses, frameworks, and any direct IS_A / RELATED_TO links. "
+            "Take these facts from each profile's outgoing and incoming relationships. "
+            "If relations_between is present, state how the entities are connected "
+            "first; if the user asks how they are related, focus on that connection. "
             "Conclude with a one-sentence summary of the key difference."
         ),
         QueryType.CAPABILITIES: (

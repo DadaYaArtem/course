@@ -72,6 +72,41 @@ class CompareModelsResult(TypedDict):
     methods_b: list[str]
 
 
+class EntityTermsResult(TypedDict):
+    """Node name with every term that refers to it (Q10)."""
+
+    name: str
+    terms: list[str]
+
+
+class EntityProfileResult(TypedDict):
+    """Entity of any label with its direct relationships (Q11)."""
+
+    name: str
+    labels: list[str]
+    description: str | None
+    type: str | None
+    outgoing: list[dict[str, Any]]
+    incoming: list[dict[str, Any]]
+
+
+class PathResult(TypedDict):
+    """Path in the graph rendered as readable steps (Q12, Q14)."""
+
+    hops: int
+    steps: list[str]
+
+
+class ModelProfileResult(TypedDict):
+    """Model with tasks, methods and frameworks (Q13)."""
+
+    model: str
+    type: str | None
+    tasks: list[str]
+    methods: list[str]
+    frameworks: list[str]
+
+
 class DocumentSourceResult(TypedDict):
     """Indexed document source found in Neo4j."""
 
@@ -113,7 +148,7 @@ class GraphRepository:
         MATCH (n)
         WHERE n.name = $term
            OR n.normalized_name = toLower($term)
-           OR $term IN coalesce(n.aliases, [])
+           OR toLower($term) IN [a IN coalesce(n.aliases, []) | toLower(a)]
         RETURN labels(n) AS labels, n.name AS name, properties(n) AS props
         """
         records = await self._run_query(query, term=term)
@@ -159,7 +194,7 @@ class GraphRepository:
         MATCH (c:Concept)
         WHERE c.name = $concept
            OR c.normalized_name = toLower($concept)
-           OR $concept IN coalesce(c.aliases, [])
+           OR toLower($concept) IN [a IN coalesce(c.aliases, []) | toLower(a)]
         RETURN c.name AS concept, c.description AS description
         """
         records = await self._run_query(query, concept=concept)
@@ -183,7 +218,7 @@ class GraphRepository:
         MATCH (n)
         WHERE n.name = $name
            OR n.normalized_name = toLower($name)
-           OR $name IN coalesce(n.aliases, [])
+           OR toLower($name) IN [a IN coalesce(n.aliases, []) | toLower(a)]
         MATCH (n)-[r]-(m)
         RETURN n.name AS center, type(r) AS rel,
                labels(m) AS neighborType, m.name AS neighbor
@@ -215,7 +250,7 @@ class GraphRepository:
         MATCH (m:Model)
         WHERE m.name = $model
            OR m.normalized_name = toLower($model)
-           OR $model IN coalesce(m.aliases, [])
+           OR toLower($model) IN [a IN coalesce(m.aliases, []) | toLower(a)]
         MATCH (m)-[:USED_FOR]->(t:Task)
         RETURN m.name AS model, collect(DISTINCT t.name) AS tasks
         """
@@ -240,7 +275,7 @@ class GraphRepository:
         MATCH (m:Model)
         WHERE m.name = $model
            OR m.normalized_name = toLower($model)
-           OR $model IN coalesce(m.aliases, [])
+           OR toLower($model) IN [a IN coalesce(m.aliases, []) | toLower(a)]
         MATCH (m)-[:USES]->(me:Method)
         RETURN m.name AS model, collect(DISTINCT me.name) AS methods
         """
@@ -289,6 +324,153 @@ class GraphRepository:
             tasks_b=r["tasksB"],
             methods_b=r["methodsB"],
         )
+
+    # Q10
+    async def list_entity_terms(self) -> list[EntityTermsResult]:
+        """Return every node name with its normalized name and aliases.
+
+        Used to find graph entities mentioned in free user text,
+        including lowercase and Russian terms the rule extractor misses.
+        """
+        query = """
+        MATCH (n)
+        WHERE n.name IS NOT NULL
+        RETURN n.name AS name,
+               [t IN [n.name, n.normalized_name] + coalesce(n.aliases, [])
+                WHERE t IS NOT NULL AND trim(t) <> ''] AS terms
+        """
+        records = await self._run_query(query)
+        return [EntityTermsResult(name=r["name"], terms=r["terms"]) for r in records]
+
+    # Q11
+    async def get_entity_profile(self, name: str) -> EntityProfileResult | None:
+        """Return an entity of any label with all its direct relationships.
+
+        Args:
+            name: Node name, normalized_name, or alias (case-insensitive).
+
+        Returns:
+            EntityProfileResult or None if the entity is not found.
+        """
+        query = """
+        MATCH (n)
+        WHERE n.name = $name
+           OR n.normalized_name = toLower($name)
+           OR toLower($name) IN [a IN coalesce(n.aliases, []) | toLower(a)]
+        WITH n LIMIT 1
+        OPTIONAL MATCH (n)-[r]->(o)
+        WITH n, collect(DISTINCT CASE WHEN r IS NULL THEN NULL
+             ELSE {rel: type(r), target: o.name, target_type: labels(o)[0]} END) AS outgoing
+        OPTIONAL MATCH (n)<-[r2]-(i)
+        RETURN n.name AS name, labels(n) AS labels,
+               n.description AS description, n.type AS type,
+               outgoing,
+               collect(DISTINCT CASE WHEN r2 IS NULL THEN NULL
+                 ELSE {rel: type(r2), source: i.name, source_type: labels(i)[0]} END) AS incoming
+        """
+        records = await self._run_query(query, name=name)
+        if not records:
+            logger.debug("get_entity_profile(%r) → not found", name)
+            return None
+        r = records[0]
+        return EntityProfileResult(
+            name=r["name"],
+            labels=r["labels"],
+            description=r["description"],
+            type=r["type"],
+            outgoing=[x for x in r["outgoing"] if x],
+            incoming=[x for x in r["incoming"] if x],
+        )
+
+    # Q12
+    async def get_relations_between(self, a: str, b: str) -> list[PathResult]:
+        """Return direct and two-step paths between two entities.
+
+        Args:
+            a: First entity canonical name.
+            b: Second entity canonical name.
+
+        Returns:
+            Paths as lists of "node -[REL]-> node" steps, shortest first.
+        """
+        query = """
+        MATCH (x {name: $a}), (y {name: $b})
+        MATCH p = (x)-[*1..2]-(y)
+        WITH p, length(p) AS hops
+        ORDER BY hops
+        LIMIT 10
+        RETURN hops,
+               [rel IN relationships(p) |
+                startNode(rel).name + ' -[' + type(rel) + ']-> ' + endNode(rel).name] AS steps
+        """
+        records = await self._run_query(query, a=a, b=b)
+        return [PathResult(hops=r["hops"], steps=r["steps"]) for r in records]
+
+    # Q13
+    async def find_models_for(self, term: str) -> list[ModelProfileResult]:
+        """Find models relevant to a task, a domain or a model type.
+
+        Matches models that are USED_FOR a matching Task, or whose name or
+        ``type`` property contains the term (e.g. "NLP" → "NLP model").
+
+        Args:
+            term: Task name/alias or domain keyword.
+
+        Returns:
+            Models with their tasks, methods and frameworks.
+        """
+        query = """
+        MATCH (m:Model)
+        OPTIONAL MATCH (m)-[:USED_FOR]->(t:Task)
+        WITH m, collect(t) AS tasks
+        WHERE toLower(coalesce(m.type, '')) CONTAINS toLower($term)
+           OR any(t IN tasks WHERE t.name = $term
+                  OR t.normalized_name = toLower($term)
+                  OR toLower($term) IN [a IN coalesce(t.aliases, []) | toLower(a)])
+        OPTIONAL MATCH (m)-[:USES]->(me:Method)
+        OPTIONAL MATCH (m)-[:IMPLEMENTED_IN]->(f:Framework)
+        RETURN m.name AS model, m.type AS type,
+               [t IN tasks | t.name] AS tasks,
+               collect(DISTINCT me.name) AS methods,
+               collect(DISTINCT f.name) AS frameworks
+        ORDER BY model
+        """
+        records = await self._run_query(query, term=term)
+        return [
+            ModelProfileResult(
+                model=r["model"],
+                type=r["type"],
+                tasks=r["tasks"],
+                methods=r["methods"],
+                frameworks=r["frameworks"],
+            )
+            for r in records
+        ]
+
+    # Q14
+    async def get_related_methods(self, name: str) -> list[PathResult]:
+        """Return methods reachable from an entity in one or two steps.
+
+        Covers questions like "how to fight overfitting", where the methods
+        hang off a related concept (Overfitting → Regularization → Dropout).
+        """
+        query = """
+        MATCH (n)
+        WHERE n.name = $name
+           OR n.normalized_name = toLower($name)
+           OR toLower($name) IN [a IN coalesce(n.aliases, []) | toLower(a)]
+        WITH n LIMIT 1
+        MATCH p = (n)-[*1..2]-(me:Method)
+        WHERE NOT n:Method
+        WITH p, length(p) AS hops
+        ORDER BY hops
+        LIMIT 20
+        RETURN hops,
+               [rel IN relationships(p) |
+                startNode(rel).name + ' -[' + type(rel) + ']-> ' + endNode(rel).name] AS steps
+        """
+        records = await self._run_query(query, name=name)
+        return [PathResult(hops=r["hops"], steps=r["steps"]) for r in records]
 
     # Q9
     async def entity_exists(self, name: str) -> bool:

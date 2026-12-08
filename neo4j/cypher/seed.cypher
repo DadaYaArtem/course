@@ -4,43 +4,43 @@
 MERGE (c1:Concept {name:'Transformer'})
 SET c1.description='Архитектура на механизме внимания',
     c1.normalized_name='transformer',
-    c1.aliases=['transformer architecture'],
+    c1.aliases=['transformer architecture', 'трансформер', 'архитектура трансформер'],
     c1.source='manual_seed';
 
 MERGE (c2:Concept {name:'Neural Network'})
 SET c2.description='Модель машинного обучения на основе слоёв нейронов',
     c2.normalized_name='neural network',
-    c2.aliases=['neural networks'],
+    c2.aliases=['neural networks', 'нейронная сеть', 'нейросеть'],
     c2.source='manual_seed';
 
 MERGE (c3:Concept {name:'Attention'})
 SET c3.description='Механизм выделения важных частей входа',
     c3.normalized_name='attention',
-    c3.aliases=[],
+    c3.aliases=['механизм внимания'],
     c3.source='manual_seed';
 
 MERGE (c4:Concept {name:'Overfitting'})
 SET c4.description='Переобучение: плохая обобщающая способность',
     c4.normalized_name='overfitting',
-    c4.aliases=['overfit'],
+    c4.aliases=['overfit', 'переобучение'],
     c4.source='manual_seed';
 
 MERGE (c5:Concept {name:'Regularization'})
 SET c5.description='Методы уменьшения переобучения',
     c5.normalized_name='regularization',
-    c5.aliases=['regularisation'],
+    c5.aliases=['regularisation', 'регуляризация'],
     c5.source='manual_seed';
 
 MERGE (c6:Concept {name:'Embedding'})
 SET c6.description='Векторное представление объекта',
     c6.normalized_name='embedding',
-    c6.aliases=['embeddings'],
+    c6.aliases=['embeddings', 'эмбеддинг', 'векторное представление'],
     c6.source='manual_seed';
 
 MERGE (c7:Concept {name:'Tokenization'})
 SET c7.description='Разбиение текста на токены',
     c7.normalized_name='tokenization',
-    c7.aliases=['tokenisation', 'tokenizing'],
+    c7.aliases=['tokenisation', 'tokenizing', 'токенизация'],
     c7.source='manual_seed';
 
 // =========================
@@ -75,27 +75,27 @@ SET m4.type='CV model',
 // =========================
 MERGE (t1:Task {name:'Text Classification'})
 SET t1.normalized_name='text classification',
-    t1.aliases=[],
+    t1.aliases=['классификация текста', 'классификация текстов'],
     t1.source='manual_seed';
 
 MERGE (t2:Task {name:'Question Answering'})
 SET t2.normalized_name='question answering',
-    t2.aliases=['qa'],
+    t2.aliases=['qa', 'ответы на вопросы', 'вопросно-ответная система'],
     t2.source='manual_seed';
 
 MERGE (t3:Task {name:'Named Entity Recognition'})
 SET t3.normalized_name='named entity recognition',
-    t3.aliases=['ner'],
+    t3.aliases=['ner', 'распознавание именованных сущностей'],
     t3.source='manual_seed';
 
 MERGE (t4:Task {name:'Machine Translation'})
 SET t4.normalized_name='machine translation',
-    t4.aliases=['mt'],
+    t4.aliases=['mt', 'машинный перевод'],
     t4.source='manual_seed';
 
 MERGE (t5:Task {name:'Image Classification'})
 SET t5.normalized_name='image classification',
-    t5.aliases=[],
+    t5.aliases=['классификация изображений'],
     t5.source='manual_seed';
 
 // =========================
@@ -103,37 +103,37 @@ SET t5.normalized_name='image classification',
 // =========================
 MERGE (me1:Method {name:'Self-Attention'})
 SET me1.normalized_name='self-attention',
-    me1.aliases=['self attention'],
+    me1.aliases=['self attention', 'самовнимание'],
     me1.source='manual_seed';
 
 MERGE (me2:Method {name:'Fine-tuning'})
 SET me2.normalized_name='fine-tuning',
-    me2.aliases=['fine tuning'],
+    me2.aliases=['fine tuning', 'дообучение', 'файнтюнинг'],
     me2.source='manual_seed';
 
 MERGE (me3:Method {name:'Dropout'})
 SET me3.normalized_name='dropout',
-    me3.aliases=[],
+    me3.aliases=['дропаут'],
     me3.source='manual_seed';
 
 MERGE (me4:Method {name:'Weight Decay'})
 SET me4.normalized_name='weight decay',
-    me4.aliases=[],
+    me4.aliases=['затухание весов'],
     me4.source='manual_seed';
 
 MERGE (me5:Method {name:'Adam Optimizer'})
 SET me5.normalized_name='adam optimizer',
-    me5.aliases=['adam'],
+    me5.aliases=['adam', 'оптимизатор adam'],
     me5.source='manual_seed';
 
 MERGE (me6:Method {name:'Backpropagation'})
 SET me6.normalized_name='backpropagation',
-    me6.aliases=['back propagation', 'backprop'],
+    me6.aliases=['back propagation', 'backprop', 'обратное распространение ошибки'],
     me6.source='manual_seed';
 
 MERGE (me7:Method {name:'Masked Language Modeling'})
 SET me7.normalized_name='masked language modeling',
-    me7.aliases=['mlm'],
+    me7.aliases=['mlm', 'маскированное языковое моделирование'],
     me7.source='manual_seed';
 
 // =========================

@@ -7,6 +7,7 @@ from app.repositories.graph_repository import GraphRepository, get_graph_reposit
 from app.schemas.llm import LLMGenerationResult
 from app.schemas.query import QueryServiceResult, QueryType
 from app.services.classifier import QueryClassifier
+from app.services.entity_linker import link_entities, merge_entities
 from app.services.llm_client import GeminiLLMClient, get_llm_client
 from app.services.prompt_builder import PromptBuilder
 
@@ -55,9 +56,10 @@ class QueryService:
             text=text,
             llm_client=self._llm_client,
         )
+        entities = await self._resolve_entities(text, classification.entities)
         context = await self._build_context(
             classification.query_type,
-            classification.entities,
+            entities,
         )
         prompt_result = self._prompt_builder.build(
             query_type=classification.query_type,
@@ -68,11 +70,17 @@ class QueryService:
         llm_result = await self._llm_client.generate(prompt_result.prompt)
         return QueryServiceResult(
             answer=llm_result.text,
-            source_entities=classification.entities,
+            source_entities=entities,
             query_type=classification.query_type,
             from_kb=not prompt_result.warning,
             classification_source=classification.classification_source,
         )
+
+    async def _resolve_entities(self, text: str, extracted: list[str]) -> list[str]:
+        """Add graph entities mentioned in the text and use canonical names."""
+        entity_terms = await self._repository.list_entity_terms()
+        linked = link_entities(text, entity_terms)
+        return merge_entities(text, extracted, linked)
 
     async def _build_context(
         self,
@@ -111,15 +119,32 @@ class QueryService:
         )
 
     async def _comparison_context(self, entities: list[str]) -> dict[str, Any]:
-        """Build context for comparison questions."""
-        if len(entities) < 2:
-            return {}
+        """Build context for comparison and "how are X and Y related" questions.
 
-        comparison = await self._repository.compare_models(entities[0], entities[1])
+        Works for any labels (Model, Concept, Method, ...), not only models.
+        With a single entity ("what is X related to?") it falls back to the
+        entity and its neighbours.
+        """
+        if len(entities) < 2:
+            return await self._unknown_context(entities)
+
+        profiles = []
+        for entity in entities[:2]:
+            profile = await self._repository.get_entity_profile(entity)
+            if profile is not None:
+                profiles.append(profile)
+
+        relations = []
+        if len(profiles) == 2:
+            relations = await self._repository.get_relations_between(
+                profiles[0]["name"], profiles[1]["name"]
+            )
+
         return self._compact_context(
             {
                 "entities": entities[:2],
-                "comparison": comparison,
+                "profiles": profiles,
+                "relations_between": relations,
             }
         )
 
@@ -147,26 +172,40 @@ class QueryService:
 
         methods = await self._repository.get_model_methods(entity)
         neighbors = await self._repository.get_neighbors(entity)
+        related_methods = []
+        if methods is None:
+            # e.g. "how to fight overfitting": methods hang off a related concept
+            related_methods = await self._repository.get_related_methods(entity)
         return self._compact_context(
             {
                 "entity": entity,
                 "methods": methods,
                 "neighbors": neighbors,
+                "related_methods": related_methods,
             }
         )
 
     async def _recommendation_context(self, entities: list[str]) -> dict[str, Any]:
-        """Build context for recommendation questions."""
+        """Build context for recommendation questions.
+
+        For each entity, collects candidate models: models used for a matching
+        task, or whose type mentions the term (e.g. "NLP" → "NLP model").
+        """
         searches = {}
+        candidates = {}
         for entity in entities:
             matches = await self._repository.search_entities(entity)
             if matches:
                 searches[entity] = matches
+            models = await self._repository.find_models_for(entity)
+            if models:
+                candidates[entity] = models
 
         return self._compact_context(
             {
                 "entities": entities,
                 "search_results": searches,
+                "candidate_models": candidates,
             }
         )
 

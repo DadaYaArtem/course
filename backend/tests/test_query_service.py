@@ -55,6 +55,65 @@ class FakeRepository:
             return {"model": "BERT", "methods": ["Fine-tuning"]}
         return None
 
+    async def list_entity_terms(self) -> list[dict[str, Any]]:
+        """Return fake graph terms for entity linking."""
+        self.calls.append(("list_entity_terms", ()))
+        return [
+            {"name": "BERT", "terms": ["BERT", "bert"]},
+            {"name": "GPT", "terms": ["GPT", "gpt"]},
+            {"name": "Transformer", "terms": ["Transformer", "transformer", "трансформер"]},
+            {"name": "Overfitting", "terms": ["Overfitting", "overfitting", "переобучение"]},
+        ]
+
+    async def get_entity_profile(self, name: str) -> dict[str, Any] | None:
+        """Return fake entity profile."""
+        self.calls.append(("get_entity_profile", (name,)))
+        profiles = {
+            "BERT": {
+                "name": "BERT", "labels": ["Model"], "description": None, "type": "NLP model",
+                "outgoing": [
+                    {"rel": "USED_FOR", "target": "Question Answering", "target_type": "Task"},
+                    {"rel": "IS_A", "target": "Transformer", "target_type": "Concept"},
+                ],
+                "incoming": [],
+            },
+            "GPT": {
+                "name": "GPT", "labels": ["Model"], "description": None, "type": "LLM",
+                "outgoing": [{"rel": "USED_FOR", "target": "Machine Translation", "target_type": "Task"}],
+                "incoming": [],
+            },
+            "Transformer": {
+                "name": "Transformer", "labels": ["Concept"],
+                "description": "Attention architecture", "type": None,
+                "outgoing": [],
+                "incoming": [{"rel": "IS_A", "source": "BERT", "source_type": "Model"}],
+            },
+        }
+        return profiles.get(name)
+
+    async def get_relations_between(self, a: str, b: str) -> list[dict[str, Any]]:
+        """Return fake paths between two entities."""
+        self.calls.append(("get_relations_between", (a, b)))
+        if {a, b} == {"BERT", "Transformer"}:
+            return [{"hops": 1, "steps": ["BERT -[IS_A]-> Transformer"]}]
+        return []
+
+    async def find_models_for(self, term: str) -> list[dict[str, Any]]:
+        """Return fake candidate models."""
+        self.calls.append(("find_models_for", (term,)))
+        if term == "NLP":
+            return [{"model": "BERT", "type": "NLP model", "tasks": ["Question Answering"],
+                     "methods": [], "frameworks": ["PyTorch"]}]
+        return []
+
+    async def get_related_methods(self, name: str) -> list[dict[str, Any]]:
+        """Return fake methods reachable from an entity."""
+        self.calls.append(("get_related_methods", (name,)))
+        if name == "Overfitting":
+            return [{"hops": 2, "steps": ["Overfitting -[RELATED_TO]-> Regularization",
+                                          "Regularization -[USES]-> Dropout"]}]
+        return []
+
     async def compare_models(self, a: str, b: str) -> dict[str, Any] | None:
         """Return fake model comparison."""
         self.calls.append(("compare_models", (a, b)))
@@ -104,8 +163,8 @@ async def test_answer_definition_uses_repository_context() -> None:
 
 
 @pytest.mark.asyncio
-async def test_answer_comparison_uses_compare_models() -> None:
-    """QueryService uses comparison repository query for comparison intent."""
+async def test_answer_comparison_uses_entity_profiles() -> None:
+    """QueryService builds comparison context from entity profiles."""
     repository = FakeRepository()
     llm_client = FakeLLMClient()
     service = QueryService(repository=repository, llm_client=llm_client)
@@ -115,8 +174,11 @@ async def test_answer_comparison_uses_compare_models() -> None:
     assert result.query_type == QueryType.COMPARISON
     assert result.source_entities == ["BERT", "GPT"]
     assert result.from_kb is True
-    assert ("compare_models", ("BERT", "GPT")) in repository.calls
+    assert ("get_entity_profile", ("BERT",)) in repository.calls
+    assert ("get_entity_profile", ("GPT",)) in repository.calls
+    assert ("get_relations_between", ("BERT", "GPT")) in repository.calls
     assert "Question Answering" in llm_client.prompts[0]
+    assert "Machine Translation" in llm_client.prompts[0]
 
 
 @pytest.mark.asyncio
@@ -171,3 +233,59 @@ async def test_answer_empty_context_marks_not_from_kb() -> None:
     assert result.source_entities == ["UnknownModel"]
     assert result.from_kb is False
     assert "No Neo4j knowledge-base context was found" in llm_client.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_answer_comparison_works_for_concept_and_model() -> None:
+    """A Concept and a Model can be compared; the link between them reaches the prompt."""
+    repository = FakeRepository()
+    llm_client = FakeLLMClient()
+    service = QueryService(repository=repository, llm_client=llm_client)
+
+    result = await service.answer("Как связаны Transformer и BERT?")
+
+    assert result.query_type == QueryType.COMPARISON
+    assert result.source_entities == ["Transformer", "BERT"]
+    assert result.from_kb is True
+    assert "BERT -[IS_A]-> Transformer" in llm_client.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_answer_links_lowercase_russian_term() -> None:
+    """A lowercase Russian term is linked to its graph entity."""
+    repository = FakeRepository()
+    llm_client = FakeLLMClient()
+    service = QueryService(repository=repository, llm_client=llm_client)
+
+    result = await service.answer("Какие методы помогают против переобучения?")
+
+    assert result.source_entities == ["Overfitting"]
+    assert result.from_kb is True
+    assert "Regularization -[USES]-> Dropout" in llm_client.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_answer_recommendation_includes_candidate_models() -> None:
+    """Recommendation context lists models whose type matches the domain."""
+    repository = FakeRepository()
+    llm_client = FakeLLMClient()
+    service = QueryService(repository=repository, llm_client=llm_client)
+
+    await service.answer("Which framework should I choose for NLP?")
+
+    assert ("find_models_for", ("NLP",)) in repository.calls
+    assert "candidate_models" in llm_client.prompts[0]
+    assert "PyTorch" in llm_client.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_answer_relation_question_with_one_entity_uses_neighbors() -> None:
+    """"What is X related to" with one entity still gets graph context."""
+    repository = FakeRepository()
+    service = QueryService(repository=repository, llm_client=FakeLLMClient())
+
+    result = await service.answer("С чем связан BERT?")
+
+    assert result.query_type == QueryType.COMPARISON
+    assert result.from_kb is True
+    assert ("get_neighbors", ("BERT",)) in repository.calls
